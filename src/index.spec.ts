@@ -137,16 +137,6 @@ This is a message with multiple parts in MIME format.
     expect(text).toEqual(expectedText);
   });
 
-  test("fails non-ascii in q-encoding", async () => {
-    const content = `MIME-Version: 1.0
-Subject: =?iso-8859-1?Q?=A1Hola,\xffse=F1or!?=
-`;
-    const parser = parseMhtml(stringToStream(content));
-    await expect(consume(parser)).rejects.toThrow(
-      "got non-ascii character when decoding q-quoted word",
-    );
-  });
-
   test("decodes base64 wrapped at a non-multiple-of-4 column", async () => {
     // "hello world hello world" wrapped at column 23 (not a multiple of 4)
     const content = `MIME-Version: 1.0
@@ -224,14 +214,78 @@ This is a message with multiple parts in MIME format.
     ]);
   });
 
-  test("fails on invalid hex in q-encoding", async () => {
-    const content = `MIME-Version: 1.0
-Subject: =?utf-8?Q?a=ZZb?=
+  test.each([
+    ["lowercase encoding", "=?utf-8?q?caf=C3=A9?=", "café"],
+    [
+      "several on one line",
+      "=?utf-8?Q?caf=C3=A9?= =?utf-8?B?IPCfjok=?=",
+      "café 🎉",
+    ],
+    ["mixed with plain text", "Re: =?utf-8?Q?caf=C3=A9?= (1)", "Re: café (1)"],
+    [
+      "split inside a character",
+      "=?utf-8?Q?caf=C3?=\n =?utf-8?Q?=A9?=",
+      "café",
+    ],
+    ["different charsets", "=?utf-8?Q?=C3=A9?= =?iso-8859-1?Q?=E9?=", "éé"],
+    ["language tag", "=?utf-8*en?Q?a?=", "a"],
+    ["unknown charset kept", "Re: =?bogus?Q?a?=", "Re: =?bogus?Q?a?="],
+    ["invalid base64 kept", "=?utf-8?B?abc?=", "=?utf-8?B?abc?="],
+    ["invalid hex kept", "=?utf-8?Q?a=ZZb?=", "=?utf-8?Q?a=ZZb?="],
+    ["non-ascii kept", "=?utf-8?Q?a\xffb?=", "=?utf-8?Q?a\xffb?="],
+  ])("decodes encoded words: %s", async (_, subject, expected) => {
+    const content = `Subject: ${subject}
+Content-Type: multipart/mixed; boundary=frontier
+
+--frontier--
 `;
-    const parser = parseMhtml(stringToStream(content));
-    await expect(consume(parser)).rejects.toThrow(
-      "got invalid hex escape when decoding q-quoted word",
-    );
+    const subjects = [];
+    for await (const { headers } of parseMhtml(stringToStream(content))) {
+      subjects.push(headers.get("Subject"));
+    }
+    expect(subjects).toEqual([expected]);
+  });
+
+  test("ignores whitespace at the end of lines", async () => {
+    const content = `Content-Type: multipart/mixed; boundary="frontier" 
+
+preamble
+--frontier\t 
+Content-Transfer-Encoding: base64 
+
+aGVsbG8=
+--frontier
+Content-Transfer-Encoding: quoted-printable
+
+soft = 
+break
+--frontier-- 
+`;
+    const texts = [];
+    for await (const { content: bytes } of parseMhtml(
+      stringToStream(content),
+    )) {
+      texts.push(decoder.decode(bytes));
+    }
+    expect(texts).toEqual(["preamble", "hello", "soft break"]);
+  });
+
+  test("closes the source when done or stopped early", async () => {
+    let closed = 0;
+    async function* source() {
+      try {
+        yield* stringToStream(example);
+        yield encoder.encode("epilogue");
+      } finally {
+        ++closed;
+      }
+    }
+    await consume(parseMhtml(source()));
+    expect(closed).toBe(1);
+    for await (const _ of parseMhtml(source())) {
+      break;
+    }
+    expect(closed).toBe(2);
   });
 
   test("fails without empty header delimiter", async () => {

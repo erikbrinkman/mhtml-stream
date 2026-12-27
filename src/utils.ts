@@ -138,6 +138,15 @@ export function isHexDigit(code: number): boolean {
   );
 }
 
+/** drop trailing spaces and tabs from a line */
+export function trimPadding(line: Uint8Array): Uint8Array {
+  let end = line.length;
+  while (end > 0 && (line[end - 1] === 32 || line[end - 1] === 9)) {
+    --end;
+  }
+  return line.subarray(0, end);
+}
+
 /**
  * decoder for quoted printable
  *
@@ -145,14 +154,16 @@ export function isHexDigit(code: number): boolean {
  * to be inserted. We use `newLine`, which defaults to CRLF to match the
  * canonical MIME form; pass a custom separator (e.g. a single "\n") to
  * normalize instead. The separator goes between lines; the CRLF before the MIME
- * boundary belongs to the delimiter, not the body.
+ * boundary belongs to the delimiter, not the body. Whitespace at the end of a
+ * line was added in transport, so it's dropped as RFC 2045 requires.
  */
 export async function* decodeQuotedPrintable(
   lines: AsyncIterable<Uint8Array>,
   newLine: Uint8Array = crlf,
 ): AsyncIterableIterator<Uint8Array> {
   let pendingNewLine = false; // a hard line break from the previous line
-  for await (const bytes of lines) {
+  for await (const line of lines) {
+    const bytes = trimPadding(line);
     const res = new Uint8Array(bytes.length + newLine.length);
     let destInd = 0;
     if (pendingNewLine) {
