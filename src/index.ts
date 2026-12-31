@@ -9,6 +9,7 @@ import {
   decodeQuotedPrintable,
   isHexDigit,
   splitStream,
+  trimPadding,
 } from "./utils.js";
 
 export type { MhtmlHeaders };
@@ -26,9 +27,7 @@ function decodeQEncoding(text: string): Uint8Array {
     const code = text.charCodeAt(ind);
     let val: number;
     if (code >= 128) {
-      throw new Error(
-        `got non-ascii character when decoding q-quoted word: "${text}"`,
-      );
+      throw new Error("non-ascii character in q-encoding");
     } else if (code === 95) {
       // Q encoding replaces underscore with space
       val = 32;
@@ -37,9 +36,7 @@ function decodeQEncoding(text: string): Uint8Array {
       const high = text.charCodeAt(++ind);
       const low = text.charCodeAt(++ind);
       if (!isHexDigit(high) || !isHexDigit(low)) {
-        throw new Error(
-          `got invalid hex escape when decoding q-quoted word: "${text}"`,
-        );
+        throw new Error("invalid hex escape in q-encoding");
       }
       val = parseInt(String.fromCharCode(high, low), 16);
     } else {
@@ -51,24 +48,48 @@ function decodeQEncoding(text: string): Uint8Array {
   return res.subarray(0, destInd);
 }
 
-const encodeFormat = /^=\?([^?\s]+)\?([BQ])\?([^?\s]+)\?=$/;
+// the charset may end in a language tag, per RFC 2231
+const encodedWord = /=\?([^?\s*]+)(?:\*[^?\s]*)?\?([BQ])\?([^?\s]*)\?=/gi;
+// whitespace between encoded words isn't part of the text, per RFC 2047
+const encodedWords = new RegExp(
+  `${encodedWord.source}(?:\\s*${encodedWord.source})*`,
+  "gi",
+);
 
-/** decode a header line that may have an extra encoding in it */
-function decodeLine(line: string): string {
-  const match = encodeFormat.exec(line);
-  if (match) {
-    const [, charset, encoding, text] = match;
-    let buff: Uint8Array;
-    if (encoding === "Q") {
-      buff = decodeQEncoding(text!);
-    } else {
-      // encoding === "B"
-      buff = toByteArray(text!);
+/**
+ * decode a run of encoded words
+ *
+ * Bytes of neighboring words in the same charset are joined before decoding,
+ * since Chrome splits long titles in the middle of characters. A run that can't
+ * be decoded is kept as is.
+ */
+function decodeWords(words: string): string {
+  let res = "";
+  let last = "";
+  let textDecoder = new TextDecoder();
+  try {
+    for (const [, charset, encoding, text] of words.matchAll(encodedWord)) {
+      const label = charset!.toLowerCase();
+      if (label !== last) {
+        res += textDecoder.decode();
+        textDecoder = new TextDecoder(label);
+        last = label;
+      }
+      const bytes =
+        encoding!.toUpperCase() === "Q"
+          ? decodeQEncoding(text!)
+          : toByteArray(text!);
+      res += textDecoder.decode(bytes, { stream: true });
     }
-    return new TextDecoder(charset).decode(buff);
-  } else {
-    return line;
+    return res + textDecoder.decode();
+  } catch {
+    return words;
   }
+}
+
+/** decode every encoded word in a header value */
+function decodeValue(value: string): string {
+  return value.replace(encodedWords, decodeWords);
 }
 
 /**
@@ -94,10 +115,10 @@ async function parseHeaders(
     const line = decoder.decode(value);
     if (/^\s/.test(line)) {
       // header folded
-      val += decodeLine(line.substring(1));
+      val += line.substring(1);
     } else {
       if (key) {
-        headers.append(key, val);
+        headers.append(key, decodeValue(val.trim()));
       }
       if (line) {
         const delim = line.indexOf(":");
@@ -107,7 +128,7 @@ async function parseHeaders(
           );
         }
         key = line.slice(0, delim);
-        val = decodeLine(line.slice(delim + 1).replace(/^\s+/, ""));
+        val = line.slice(delim + 1);
       } else {
         return headers;
       }
@@ -157,7 +178,7 @@ function getBoundary(headers: MhtmlHeaders): [Uint8Array, Uint8Array] {
   }
   let bound: string | undefined;
   let multipart = false;
-  for (const field of contentType.split(/;\s*/)) {
+  for (const field of contentType.split(/\s*;\s*/)) {
     // the media type and the boundary parameter name are case-insensitive, but
     // the boundary value itself is not, so match on a lowercased copy
     const lower = field.toLowerCase();
@@ -229,47 +250,55 @@ export async function* parseMhtml(
   let bound = null;
   let cont = true;
 
-  while (cont) {
-    // parse out headers and get encoding for content
-    const headers = await parseHeaders(lines);
-    const [boundary, terminus] = bound ?? (bound = getBoundary(headers));
+  try {
+    while (cont) {
+      // parse out headers and get encoding for content
+      const headers = await parseHeaders(lines);
+      const [boundary, terminus] = bound ?? (bound = getBoundary(headers));
 
-    const encoding = (
-      headers.get("Content-Transfer-Encoding") ?? "7bit"
-    ).toLowerCase();
-    const decode = decoders.get(encoding);
-    if (decode === undefined) {
-      throw new Error(`unhandled encoding type: ${encoding}`);
+      const encoding = (
+        headers.get("Content-Transfer-Encoding") ?? "7bit"
+      ).toLowerCase();
+      const decode = decoders.get(encoding);
+      if (decode === undefined) {
+        throw new Error(`unhandled encoding type: ${encoding}`);
+      }
+
+      // create line iterator that only iterates over content lines (checking for
+      // the boundaries), then pass into decoder
+      const content = await collect(
+        decode({
+          [Symbol.asyncIterator]() {
+            return {
+              async next(): Promise<IteratorResult<Uint8Array>> {
+                const { done, value } = await lines.next();
+                if (done) {
+                  throw new Error(
+                    `stream didn't end with the appropriate termination boundary: ${decoder.decode(
+                      terminus,
+                    )}`,
+                  );
+                }
+                // delimiter lines may be padded with whitespace, per RFC 2046
+                const trimmed = trimPadding(value);
+                if (bytesEqual(trimmed, boundary)) {
+                  return { done: true, value: undefined };
+                } else if (bytesEqual(trimmed, terminus)) {
+                  cont = false;
+                  return { done: true, value: undefined };
+                } else {
+                  return { value };
+                }
+              },
+            };
+          },
+        }),
+      );
+
+      yield { headers, content };
     }
-
-    // create line iterator that only iterates over content lines (checking for
-    // the boundaries), then pass into decoder
-    const content = await collect(
-      decode({
-        [Symbol.asyncIterator]() {
-          return {
-            async next(): Promise<IteratorResult<Uint8Array>> {
-              const { done, value } = await lines.next();
-              if (done) {
-                throw new Error(
-                  `stream didn't end with the appropriate termination boundary: ${decoder.decode(
-                    terminus,
-                  )}`,
-                );
-              } else if (bytesEqual(value, boundary)) {
-                return { done: true, value: undefined };
-              } else if (bytesEqual(value, terminus)) {
-                cont = false;
-                return { done: true, value: undefined };
-              } else {
-                return { value };
-              }
-            },
-          };
-        },
-      }),
-    );
-
-    yield { headers, content };
+  } finally {
+    // closes the source, e.g. so a ReadableStream doesn't stay locked
+    await lines.return?.();
   }
 }

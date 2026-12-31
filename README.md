@@ -17,7 +17,7 @@ Usage
 import { parseMhtml } from "mhtml-stream";
 
 for await (const { headers, content } of parseMhtml(...)) {
-  // ... : an async iterable of ArrayBuffers. This is very similar to the
+  // ... : an async iterable of Uint8Arrays. This is very similar to the
   //   interface of a ReadableStream, but is a little more platform agnostic
   //   given that node handles streams significantly differently.
 
