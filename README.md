@@ -35,10 +35,6 @@ for await (const { headers, content } of parseMhtml(...)) {
 Notes
 -----
 
-- As far as I can tell, header folding behavior is not well defined when it
-  comes to whether whitespace should be added when unfolding. This currently
-  uses the first whitespace character to indicate folding, and preservers any
-  others.
 - Decoded part content preserves the original MIME line endings. The parser
   splits the stream on `\r\n`, and the quoted-printable and 7bit/8bit decoders
   re-insert that `\r\n` between lines, so extraction is lossless. Both decoders
