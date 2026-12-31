@@ -100,7 +100,7 @@ This is a message with multiple parts in MIME format.
     const expectedHeaders = [
       {
         "MIME-Version": "1.0",
-        From: "this is a wrapped: header with an extra delimiter in: both sections",
+        From: "this is a wrapped: header  with an extra delimiter in: both sections",
         Subject: "Base 64 \u2014 Mozilla Developer Network",
         "Content-Type": 'multipart/mixed; boundary="quoted-frontier"',
       },
@@ -121,7 +121,7 @@ This is a message with multiple parts in MIME format.
     const headers = files.map(({ headers }) => Object.fromEntries(headers));
     const expectedHeaders = [
       {
-        "Content-Type": `multipart/related;type="text/html";boundary="----MultipartBoundary--NYswbLinUCqE8KaJecg8DEV6giqFeyGLtHeT0qLB4h----"`,
+        "Content-Type": `multipart/related;\ttype="text/html";\tboundary="----MultipartBoundary--NYswbLinUCqE8KaJecg8DEV6giqFeyGLtHeT0qLB4h----"`,
         Date: "Sat, 16 Apr 2022 17:48:31 -0000",
         From: "<Saved by Blink>",
         "MIME-Version": "1.0",
@@ -228,6 +228,11 @@ This is a message with multiple parts in MIME format.
       "café",
     ],
     ["different charsets", "=?utf-8?Q?=C3=A9?= =?iso-8859-1?Q?=E9?=", "éé"],
+    [
+      "folded with plain text",
+      "one\n two\n =?utf-8?Q?caf=C3=A9?=\n three",
+      "one two café three",
+    ],
     ["language tag", "=?utf-8*en?Q?a?=", "a"],
     ["unknown charset kept", "Re: =?bogus?Q?a?=", "Re: =?bogus?Q?a?="],
     ["invalid base64 kept", "=?utf-8?B?abc?=", "=?utf-8?B?abc?="],

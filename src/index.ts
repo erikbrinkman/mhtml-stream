@@ -115,7 +115,7 @@ async function parseHeaders(
     const line = decoder.decode(value);
     if (/^\s/.test(line)) {
       // header folded
-      val += line.substring(1);
+      val += line;
     } else {
       if (key) {
         headers.append(key, decodeValue(val.trim()));
