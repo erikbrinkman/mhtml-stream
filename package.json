@@ -18,12 +18,12 @@
     "node": ">=20.19"
   },
   "sideEffects": false,
+  "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "module": "dist/mhtml.esm.min.js",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "default": "./dist/mhtml.esm.min.js"
+      "default": "./dist/index.js"
     }
   },
   "files": [
@@ -35,7 +35,7 @@
     "fmt": "biome format --write",
     "lint": "tsc && biome check && typedoc --emit none",
     "doc": "typedoc",
-    "export": "tsc -p tsconfig.build.json && bun build src/index.ts --minify --outfile dist/mhtml.esm.min.js",
+    "export": "tsc -p tsconfig.build.json",
     "prepack": "bun lint && bun test --coverage && bun export && publint --strict && npm_config_ignore_scripts=true attw --pack --profile esm-only"
   },
   "dependencies": {

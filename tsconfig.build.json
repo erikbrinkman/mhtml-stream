@@ -6,5 +6,5 @@
     "noEmit": false,
     "declaration": true
   },
-  "exclude": ["src/*.spec.ts"]
+  "exclude": ["src/*.spec.ts", "src/cli.ts"]
 }
